@@ -2,7 +2,7 @@
 
 All notable changes to VeeMeeter. Versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-03
 
 ### Added
 
@@ -202,6 +202,7 @@ the Nix package already includes it.
 - A hardware output stays awake while something is routed to it.
 - x86_64 packages only for now (the Nix flake also builds on aarch64).
 
+[0.5.0]: https://github.com/Kisakay/VeeMeeter/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Kisakay/VeeMeeter/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Kisakay/VeeMeeter/releases/tag/v0.3.0
 [0.2.1]: https://github.com/Kisakay/VeeMeeter/releases/tag/v0.2.1
