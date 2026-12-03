@@ -80,6 +80,29 @@ The **FX** button of a strip lights up (mint) when an effect is on. It opens:
 Turning an effect on or off reloads the effect chain of that strip (a very
 short gap); moving a band never does.
 
+### EasyPeasyEffects
+
+Hardware inputs (microphones) also get an **EasyPeasyEffects** box in their
+FX panel. [EasyPeasyEffects](https://github.com/Kisakay/EasyPeasyEffects) is
+VeeMeeter's sister app: a full voice chain (RNNoise, noise gate, parametric
+equalizer, compressor, auto gain, limiter) that never touches other streams.
+
+Tick it and VeeMeeter:
+
+1. starts EasyPeasyEffects if needed (its systemd user service, or the
+   program itself);
+2. tells it to clean **this strip's device**. EasyPeasyEffects' window then
+   shows *Picked by VeeMeeter · Microphone* and locks its microphone picker;
+3. reads EasyPeasyEffects' virtual microphone instead of the raw device: the
+   strip's fader, VeeMeeter effects and routes apply to the cleaned voice.
+
+The panel shows its state, lets you pick an EasyPeasyEffects preset or bypass
+it, and **Open EasyPeasyEffects** opens its window for the fine-tuning. Only
+one strip can use it at a time (it has one microphone); ticking it on another
+strip moves it there. Untick it, or stop VeeMeeter, and EasyPeasyEffects gets
+its microphone picker back. If its *Also play on* output was a VeeMeeter
+strip, VeeMeeter clears it so your voice is not doubled.
+
 ## Applications panel
 
 Lists every stream that is playing (▶) or recording (●), with the strip or

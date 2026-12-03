@@ -11,6 +11,7 @@
 //! Les objets créés ne persistent pas (`object.linger = false`) : quand le
 //! daemon s'arrête, PipeWire les retire tous. Rien ne traîne.
 
+mod epe;
 mod fx;
 mod graph;
 mod meter;
@@ -118,6 +119,8 @@ enum Ev {
     /// Réveille la pompe sans rien changer.
     Wake,
     Ipc(Inbound),
+    /// État ou déconnexion d'EasyPeasyEffects.
+    Epe(epe::Event),
     Quit,
 }
 
@@ -225,6 +228,16 @@ struct Engine {
 
     clients: BTreeMap<u64, ClientState>,
     pongs: Vec<(u64, u64)>,
+
+    /// EasyPeasyEffects : connexion, dernier état connu (`None` = injoignable).
+    epe: epe::Link,
+    epe_remote: Option<epe::Remote>,
+    epe_installed: bool,
+    epe_spawned: Option<Instant>,
+    /// Nom sous lequel on s'est déclaré gestionnaire de son micro.
+    epe_claimed: Option<String>,
+    /// Dernier micro imposé (renvoyé si l'écho tarde).
+    epe_sent_input: Option<(String, Instant)>,
     last: Option<Snapshot>,
     dirty: bool,
     quitting: bool,
@@ -261,6 +274,14 @@ pub fn run(cfg_path: PathBuf) -> Result<i32> {
     ipc::serve(listener, move |m| tx.send(m).is_ok());
     let w = waker.clone();
     let _ipc = rx.attach(lp, move |m| w.push(Ev::Ipc(m)));
+
+    // EasyPeasyEffects : son état arrive par un canal rattaché à la boucle.
+    let (etx, erx) = pw::channel::channel::<epe::Event>();
+    let epe_link = epe::Link::start(move |e| {
+        let _ = etx.send(e);
+    });
+    let w = waker.clone();
+    let _epe = erx.attach(lp, move |e| w.push(Ev::Epe(e)));
 
     let w = waker.clone();
     let _reg = registry
@@ -360,6 +381,12 @@ pub fn run(cfg_path: PathBuf) -> Result<i32> {
         version: String::new(),
         clients: BTreeMap::new(),
         pongs: vec![],
+        epe: epe_link,
+        epe_remote: None,
+        epe_installed: epe::installed(),
+        epe_spawned: None,
+        epe_claimed: None,
+        epe_sent_input: None,
         last: None,
         dirty: true,
         quitting: false,
@@ -394,6 +421,7 @@ impl Engine {
         if self.dirty {
             self.dirty = false;
             self.reconcile();
+            self.sync_epe();
         }
         self.publish();
     }
@@ -487,6 +515,20 @@ impl Engine {
                     self.send_to(client, &Message::Error { text });
                 }
             }
+            Ev::Epe(epe::Event::State(r)) => {
+                if self.epe_sent_input.as_ref().is_some_and(|(d, _)| r.input.as_deref() == Some(d)) {
+                    self.epe_sent_input = None;
+                }
+                self.epe_installed = true;
+                self.epe_remote = Some(r);
+                self.dirty = true;
+            }
+            Ev::Epe(epe::Event::Down) => {
+                self.epe_remote = None;
+                self.epe_claimed = None;
+                self.epe_sent_input = None;
+                self.dirty = true;
+            }
             Ev::Quit => self.quitting = true,
         }
     }
@@ -512,6 +554,8 @@ impl Engine {
                 return Ok(());
             }
             Command::MoveApp { app, to } => return self.move_app(*app, to),
+            Command::EpePreset { name } => return self.epe_forward(epe::load_preset(name)),
+            Command::EpeBypass { on } => return self.epe_forward(epe::bypass(*on)),
             _ => {}
         }
         if let Command::Primary { id } = &cmd {
@@ -1157,7 +1201,7 @@ impl Engine {
                     add(routing::match_ports(&our_outs(node.id), &ports(fi, false)), false);
                 }
             }
-            let device = s.device.as_deref().and_then(|d| g.node_by_name(d)).filter(|d| !d.name.starts_with(PREFIX));
+            let device = self.input_device(s).and_then(|d| g.node_by_name(d)).filter(|d| !d.name.starts_with(PREFIX));
             match (s.kind, device) {
                 (Kind::HardwareIn, Some(d)) => {
                     add(routing::match_ports(&ports(d.id, true), &ports(sink, false)), false)
@@ -1194,6 +1238,70 @@ impl Engine {
         out
     }
 
+    // ------------------------------------------------------ EasyPeasyEffects
+
+    /// Nœud lu par un strip : le micro virtuel d'EasyPeasyEffects s'il le
+    /// nettoie, sinon son périphérique.
+    fn input_device<'a>(&'a self, s: &'a Strip) -> Option<&'a str> {
+        if s.kind == Kind::HardwareIn && s.fx.epe {
+            Some(self.epe_remote.as_ref().map_or(epe::SOURCE, |r| r.source.as_str()))
+        } else {
+            s.device.as_deref()
+        }
+    }
+
+    fn epe_forward(&mut self, cmd: serde_json::Value) -> Result<(), String> {
+        if self.epe_remote.is_none() || !self.epe.send(cmd) {
+            return Err("EasyPeasyEffects is not running".into());
+        }
+        Ok(())
+    }
+
+    /// Accorde EasyPeasyEffects avec le strip qui l'utilise : le démarre au
+    /// besoin, lui impose le micro du strip et s'en déclare gestionnaire ; le
+    /// libère quand plus aucun strip ne l'utilise.
+    fn sync_epe(&mut self) {
+        let wanted = self.cfg.strips.iter().find(|s| s.kind == Kind::HardwareIn && s.fx.epe);
+        let Some(strip) = wanted else {
+            if self.epe_claimed.take().is_some() {
+                self.epe.send(epe::manage(None));
+            }
+            return;
+        };
+        let Some(remote) = &self.epe_remote else {
+            if self.epe_installed && self.epe_spawned.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
+                log::info!("starting EasyPeasyEffects for {}", strip.name);
+                self.epe_spawned = Some(Instant::now());
+                epe::spawn_daemon();
+            }
+            return;
+        };
+        let by = format!("VeeMeeter · {}", strip.name);
+        let device = strip.device.clone();
+        let source = remote.source.clone();
+        let input = remote.input.clone();
+        // Sa sortie supplémentaire vers un strip VeeMeeter doublerait la voix.
+        let doubled = remote.target.as_deref().is_some_and(|t| t.starts_with(PREFIX));
+        if self.epe_claimed.as_deref() != Some(by.as_str()) && self.epe.send(epe::manage(Some(&by))) {
+            self.epe_claimed = Some(by);
+        }
+        // Sans périphérique, le micro par défaut du système pourrait être une
+        // sortie B de VeeMeeter : boucle. On attend qu'un micro soit choisi.
+        if let Some(d) = device.filter(|d| *d != source && !d.starts_with(PREFIX))
+            && input.as_deref() != Some(d.as_str())
+            && !self
+                .epe_sent_input
+                .as_ref()
+                .is_some_and(|(sent, at)| *sent == d && at.elapsed() < Duration::from_secs(2))
+            && self.epe.send(epe::set_input(&d))
+        {
+            self.epe_sent_input = Some((d, Instant::now()));
+        }
+        if doubled {
+            self.epe.send(epe::clear_target());
+        }
+    }
+
     // ------------------------------------------------------------- clients
 
     fn snapshot(&self) -> Snapshot {
@@ -1208,7 +1316,7 @@ impl Engine {
                 let name = public_name(s);
                 StripState {
                     ready: g.node_by_name(&node_name(&s.id)).is_some(),
-                    online: !s.kind.is_hardware() || s.device.as_deref().is_some_and(|d| g.node_by_name(d).is_some()),
+                    online: !s.kind.is_hardware() || self.input_device(s).is_some_and(|d| g.node_by_name(d).is_some()),
                     is_default: default_sink.as_deref() == Some(&name) || default_source.as_deref() == Some(&name),
                     strip: s.clone(),
                 }
@@ -1273,6 +1381,14 @@ impl Engine {
             default_source,
             pipewire_version: self.version.clone(),
             denoise_available: self.rnnoise.is_some(),
+            epe: Epe {
+                installed: self.epe_installed,
+                connected: self.epe_remote.is_some(),
+                running: self.epe_remote.as_ref().is_some_and(|r| r.running),
+                preset: self.epe_remote.as_ref().and_then(|r| r.preset.clone()),
+                presets: self.epe_remote.as_ref().map(|r| r.presets.clone()).unwrap_or_default(),
+                bypass: self.epe_remote.as_ref().is_some_and(|r| r.bypass),
+            },
         }
     }
 

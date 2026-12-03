@@ -303,7 +303,28 @@ impl Config {
                 let want = on.unwrap_or(!s.fx.denoise);
                 Ok(std::mem::replace(&mut s.fx.denoise, want) != want)
             }
-            Command::Subscribe { .. } | Command::MoveApp { .. } | Command::Ping { .. } | Command::Quit => Ok(false),
+            Command::Epe { id, on } => {
+                let s = self.get_mut(id)?;
+                if s.kind != Kind::HardwareIn {
+                    return Err("EasyPeasyEffects cleans microphones: use it on a hardware input".into());
+                }
+                let want = on.unwrap_or(!s.fx.epe);
+                let mut changed = std::mem::replace(&mut s.fx.epe, want) != want;
+                // EasyPeasyEffects n'a qu'un micro : un seul strip à la fois.
+                if want {
+                    for o in self.strips.iter_mut().filter(|o| o.id != *id && o.fx.epe) {
+                        o.fx.epe = false;
+                        changed = true;
+                    }
+                }
+                Ok(changed)
+            }
+            Command::Subscribe { .. }
+            | Command::MoveApp { .. }
+            | Command::Ping { .. }
+            | Command::Quit
+            | Command::EpePreset { .. }
+            | Command::EpeBypass { .. } => Ok(false),
         }
     }
 }
@@ -445,6 +466,13 @@ mod tests {
         assert!(!c.apply(&Command::Eq { id: "hi1".into(), enabled: Some(true), gains: None }).unwrap());
         assert!(c.apply(&Command::Denoise { id: "hi1".into(), on: None }).unwrap());
         assert!(c.get("hi1").unwrap().fx.denoise);
+        // EasyPeasyEffects : micros seulement, un strip à la fois.
+        assert!(c.apply(&Command::Epe { id: "vi1".into(), on: Some(true) }).is_err());
+        assert!(c.apply(&Command::Epe { id: "hi1".into(), on: None }).unwrap());
+        c.apply(&Command::Add { kind: Kind::HardwareIn, name: "Mic 2".into(), device: None, channels: None }).unwrap();
+        let second = c.strips.iter().filter(|s| s.kind == Kind::HardwareIn).nth(1).unwrap().id.clone();
+        assert!(c.apply(&Command::Epe { id: second.clone(), on: Some(true) }).unwrap());
+        assert!(!c.get("hi1").unwrap().fx.epe && c.get(&second).unwrap().fx.epe);
         // Les effets par défaut ne sont pas écrits dans le fichier.
         assert!(!toml::to_string(c.get("vi1").unwrap()).unwrap().contains("fx"));
     }

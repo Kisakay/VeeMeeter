@@ -34,6 +34,7 @@ enum CtlCmd {
     Device(DeviceCmd),
     Send(SendCmd),
     Denoise(DenoiseCmd),
+    Epe(EpeCmd),
     Quit(Quit),
 }
 
@@ -173,6 +174,16 @@ struct DenoiseCmd {
     state: String,
 }
 
+/// Clean a microphone strip with EasyPeasyEffects: on, off or toggle (default).
+#[derive(FromArgs)]
+#[argh(subcommand, name = "epe")]
+struct EpeCmd {
+    #[argh(positional)]
+    id: String,
+    #[argh(positional, default = "String::from(\"toggle\")")]
+    state: String,
+}
+
 /// Stop the daemon (all VeeMeeter devices disappear).
 #[derive(FromArgs)]
 #[argh(subcommand, name = "quit")]
@@ -281,6 +292,12 @@ fn exec(args: CtlArgs) -> Result<()> {
             }
             Command::Denoise { id: d.id, on: toggle(&d.state)? }
         }
+        CtlCmd::Epe(e) => {
+            if !state.epe.installed {
+                bail!("EasyPeasyEffects is not installed: https://github.com/Kisakay/EasyPeasyEffects");
+            }
+            Command::Epe { id: e.id, on: toggle(&e.state)? }
+        }
         CtlCmd::Quit(_) => {
             client.send(&Command::Quit)?;
             return Ok(());
@@ -346,6 +363,9 @@ fn print_status(s: &Snapshot) {
             }
             if x.fx.denoise {
                 flags.push("denoise");
+            }
+            if x.fx.epe {
+                flags.push("easypeasyeffects");
             }
             if x.mute {
                 flags.push("muted");

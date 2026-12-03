@@ -174,7 +174,7 @@ mod tests {
             routes: vec![],
             sends: Default::default(),
             primary: false,
-            fx: Fx { eq: true, gains: [3.0, 0.0, 0.0, -2.5, 0.0], denoise: true },
+            fx: Fx { eq: true, gains: [3.0, 0.0, 0.0, -2.5, 0.0], denoise: true, epe: false },
         }
     }
 

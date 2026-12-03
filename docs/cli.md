@@ -142,6 +142,17 @@ veemeeter ctl denoise hi1 on         # RNNoise on the microphone
 
 Fails with a hint when the RNNoise plugin is not installed.
 
+### `epe <id> [on|off|toggle]`
+
+```sh
+veemeeter ctl epe hi1 on             # clean the microphone with EasyPeasyEffects
+```
+
+Hardware inputs only, one at a time. Starts EasyPeasyEffects if needed, sets
+its microphone to the strip's device and reads its virtual microphone
+instead. Fails with a hint when EasyPeasyEffects is not installed. Presets and
+effects stay in `easypeasyeffects ctl`.
+
 ### `quit`
 
 Stops the daemon; every VeeMeeter device disappears. With the systemd

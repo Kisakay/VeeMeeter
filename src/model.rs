@@ -132,6 +132,10 @@ pub struct Fx {
     /// Suppression de bruit RNNoise (plugin LADSPA du système).
     #[serde(default)]
     pub denoise: bool,
+    /// Micro nettoyé par EasyPeasyEffects : le strip lit son micro virtuel au
+    /// lieu du périphérique (un seul strip matériel d'entrée à la fois).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub epe: bool,
 }
 
 impl Fx {
@@ -207,6 +211,20 @@ pub struct StripState {
     pub is_default: bool,
 }
 
+/// État d'EasyPeasyEffects vu par VeeMeeter.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Epe {
+    /// Le programme est installé (ou son daemon répond).
+    pub installed: bool,
+    /// Son daemon répond.
+    pub connected: bool,
+    /// Il traite le micro en ce moment.
+    pub running: bool,
+    pub preset: Option<String>,
+    pub presets: Vec<String>,
+    pub bypass: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub strips: Vec<StripState>,
@@ -218,6 +236,8 @@ pub struct Snapshot {
     /// Le plugin RNNoise est installé : la suppression de bruit est possible.
     #[serde(default)]
     pub denoise_available: bool,
+    #[serde(default)]
+    pub epe: Epe,
 }
 
 impl Snapshot {
@@ -309,6 +329,19 @@ pub enum Command {
     /// Suppression de bruit, `None` = bascule.
     Denoise {
         id: String,
+        on: Option<bool>,
+    },
+    /// Nettoie le micro du strip avec EasyPeasyEffects, `None` = bascule.
+    Epe {
+        id: String,
+        on: Option<bool>,
+    },
+    /// Charge un preset d'EasyPeasyEffects (relayé à son daemon).
+    EpePreset {
+        name: String,
+    },
+    /// Bypass d'EasyPeasyEffects, `None` = bascule (relayé à son daemon).
+    EpeBypass {
         on: Option<bool>,
     },
     /// Déplace un flux d'application vers un strip (ou un nœud par son nom).

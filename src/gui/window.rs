@@ -62,6 +62,8 @@ pub enum Message {
     ToggleApps,
     StartOnTray(bool),
     Open(&'static str),
+    /// Ouvre la fenêtre d'EasyPeasyEffects.
+    OpenEpe,
     Fader(String, f32),
     FaderDone(String),
     SendLevel(String, String, f32),
@@ -296,6 +298,10 @@ impl cosmic::Application for App {
                 self.popup = None;
                 tray::open_url(url);
             }
+            Message::OpenEpe => {
+                self.popup = None;
+                open_epe();
+            }
             Message::Fader(id, db) => {
                 let db = (db * 10.0).round() / 10.0;
                 self.dragging.insert(id.clone(), db);
@@ -507,11 +513,15 @@ impl App {
         let tag = if x.kind.is_input() { x.id.to_uppercase() } else { st.bus_label(&x.id) };
 
         // En-tête : étiquette, FX, menu.
-        let fx_active = x.fx.eq || (x.fx.denoise && st.denoise_available);
+        let fx_active = x.fx.eq || (x.fx.denoise && st.denoise_available) || x.fx.epe;
         let fx_button = pill("FX".into(), fx_active.then_some(T::CABLE), Message::Popup(Some(Popup::Fx(id.clone()))));
         let mut fx = popover(widget::tooltip(
             fx_button,
-            text::caption("Equalizer and noise suppression"),
+            text::caption(if x.kind == Kind::HardwareIn {
+                "Equalizer, noise suppression and EasyPeasyEffects"
+            } else {
+                "Equalizer and noise suppression"
+            }),
             widget::tooltip::Position::Top,
         ))
         .position(popover::Position::Bottom)
@@ -764,16 +774,68 @@ impl App {
         } else {
             "Install the RNNoise LADSPA plugin (librnnoise_ladspa.so) to enable it"
         };
-        widget::column::with_capacity(6)
+        let mut col = widget::column::with_capacity(9)
             .spacing(10)
             .push(eq_box)
             .push(bands)
             .push(flat)
             .push(widget::divider::horizontal::light())
             .push(denoise)
-            .push(text::caption(hint))
-            .width(Length::Fixed(280.0))
-            .into()
+            .push(text::caption(hint));
+        if x.kind == Kind::HardwareIn {
+            col = col.push(widget::divider::horizontal::light()).push(self.epe_section(st, x));
+        }
+        col.width(Length::Fixed(280.0)).into()
+    }
+
+    /// EasyPeasyEffects : chaîne d'effets micro complète, pilotée d'ici.
+    fn epe_section<'a>(&'a self, st: &'a Snapshot, x: &'a Strip) -> Element<'a, Message> {
+        let epe = &st.epe;
+        let mut check = widget::checkbox(x.fx.epe).label("EasyPeasyEffects");
+        if epe.installed || x.fx.epe {
+            let id = x.id.clone();
+            check = check.on_toggle(move |on| Message::Cmd(Command::Epe { id: id.clone(), on: Some(on) }));
+        }
+        let mut col = widget::column::with_capacity(5).spacing(8).push(check);
+        if !epe.installed && !x.fx.epe {
+            return col
+                .push(text::caption("Install EasyPeasyEffects for a full voice chain: gate, compressor, auto gain…"))
+                .push(button::text("Get EasyPeasyEffects").on_press(Message::Open(EPE_URL)))
+                .into();
+        }
+        if !x.fx.epe {
+            return col.push(text::caption("This strip reads your voice after EasyPeasyEffects' effects")).into();
+        }
+        if x.device.is_none() {
+            return col.push(colored(text::caption("Pick a device for this strip first").into(), T::METER_MID)).into();
+        }
+        if !epe.connected {
+            return col.push(colored(text::caption("Starting EasyPeasyEffects…").into(), T::METER_MID)).into();
+        }
+        let status = if epe.bypass {
+            colored(text::caption("Bypassed: your raw voice goes through").into(), T::METER_MID)
+        } else if epe.running {
+            colored(text::caption("Cleaning this microphone").into(), T::METER_LOW)
+        } else {
+            colored(text::caption("Waiting for the microphone").into(), T::METER_MID)
+        };
+        let presets = epe.presets.clone();
+        let selected = epe.preset.as_ref().and_then(|p| presets.iter().position(|n| n == p));
+        let names = presets.clone();
+        let preset =
+            widget::dropdown(presets, selected, move |i| Message::Cmd(Command::EpePreset { name: names[i].clone() }))
+                .placeholder("Custom chain")
+                .width(Length::Fill);
+        col = col
+            .push(status)
+            .push(preset)
+            .push(
+                widget::checkbox(epe.bypass)
+                    .label("Bypass")
+                    .on_toggle(|on| Message::Cmd(Command::EpeBypass { on: Some(on) })),
+            )
+            .push(button::text("Open EasyPeasyEffects").on_press(Message::OpenEpe));
+        col.into()
     }
 
     fn strip_menu<'a>(&'a self, st: &'a Snapshot, s: &'a StripState) -> Element<'a, Message> {
@@ -877,6 +939,18 @@ impl App {
             );
         }
         widget::scrollable(col).height(Length::Fixed(160.0)).into()
+    }
+}
+
+const EPE_URL: &str = "https://github.com/Kisakay/EasyPeasyEffects";
+
+/// Lance la fenêtre d'EasyPeasyEffects (elle ramène la sienne si déjà ouverte).
+fn open_epe() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command as Proc, Stdio};
+    match Proc::new("easypeasyeffects").stdin(Stdio::null()).stdout(Stdio::null()).process_group(0).spawn() {
+        Ok(mut c) => drop(std::thread::spawn(move || c.wait())),
+        Err(e) => log::warn!("cannot open EasyPeasyEffects: {e}"),
     }
 }
 

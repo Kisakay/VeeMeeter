@@ -53,6 +53,10 @@ repairs the graph by itself when a device comes and goes.
 - 🎛️ **Effects per strip** — 5-band equalizer (live, no reload) and RNNoise
   noise suppression, running inside the daemon with PipeWire's
   `filter-chain`.
+- 🎙️ **EasyPeasyEffects built in** — tick it on a mic strip and
+  [EasyPeasyEffects](https://github.com/Kisakay/EasyPeasyEffects) cleans that
+  microphone (gate, compressor, auto gain…) before the fader: started,
+  configured and driven by VeeMeeter.
 - 🎯 **Move applications** — Firefox to *Desktop*, Spotify to *Music*,
   Discord's microphone to *Virtual Mic*, from the window or the CLI.
 - ⭐ **System default** — make a virtual input your default output and a
@@ -207,6 +211,7 @@ veemeeter ctl move 71 vi2           # move application stream 71 to Music
 veemeeter ctl send vi2 b1 -- -12    # Music quieter in the virtual mic only
 veemeeter ctl eq hi1 -- -3,1.5,0,3.5,2   # equalize the mic (80 Hz … 10 kHz)
 veemeeter ctl denoise hi1 on        # RNNoise noise suppression
+veemeeter ctl epe hi1 on            # full voice chain with EasyPeasyEffects
 veemeeter ctl --json status         # machine-readable state
 ```
 

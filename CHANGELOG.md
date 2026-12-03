@@ -2,6 +2,19 @@
 
 All notable changes to VeeMeeter. Versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **EasyPeasyEffects integration**: a hardware input can be cleaned by
+  [EasyPeasyEffects](https://github.com/Kisakay/EasyPeasyEffects) (FX panel,
+  `veemeeter ctl epe hi1 on`, `epe = true` in `[strip.fx]`). VeeMeeter starts
+  it if needed, sets its microphone to the strip's device, marks itself as
+  the manager (EasyPeasyEffects locks its own picker meanwhile), and reads
+  its virtual microphone instead of the raw device. Preset and bypass can be
+  changed from the FX panel, and **Open EasyPeasyEffects** opens its window.
+  One strip at a time; nothing changes when EasyPeasyEffects is not installed.
+
 ## [0.4.0] - 2026-11-15
 
 ### Added
